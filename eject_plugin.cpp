@@ -36,10 +36,13 @@ struct plugin_ctx_t : public plugmod_t
     libidacpp::ipc::semaphore_waiter_t waiter;
 
     bool disable_ui = false;
+    // While ejecting, swallow only ui_mbox (the wait box save_database shows): the GUI forwards
+    // it to the hung main thread, so the save would wait forever. Swallow nothing else: on IDA
+    // 9.4+ swallowing every UI notification makes IDA exit during the save.
     static ssize_t idaapi ui_callback(void* ud, int notification_code, va_list va)
     {
         plugin_ctx_t* ctx = (plugin_ctx_t*)ud;
-        return ctx->disable_ui ? 1 : 0;
+        return ctx->disable_ui && notification_code == ui_mbox ? 1 : 0;
     }
 
     void do_eject()
@@ -49,24 +52,39 @@ struct plugin_ctx_t : public plugmod_t
         if (!new_name)
             return;
 
-        // unfortunately, `save_database` calls the main thread/UI to display success/failure messages
-        // thus, before 'ejecting', let's disable/disallow all UI messages from being processed.
+        // `save_database` asks the (hung) main thread to show its wait box; mute that while ejecting
+        // (see ui_callback).
         disable_ui = true;
         flush_buffers();
-        save_database(new_name->c_str(), DBFL_BAK);
-        // Now it is safe to kill IDA.
+        const bool saved = save_database(new_name->c_str(), DBFL_BAK);
+        if (!saved)
+        {
+            // e.g. IDA in read-only mode (expired licence): nothing was written, so never offer to kill IDA.
+            msg("eject_idb: could not save the database to %s; nothing was written\n", new_name->c_str());
 #ifdef __NT__
-        if (MessageBoxW(NULL, L"IDB has been ejected. Do you want to forcefully exit IDA?", L"eject_idb", MB_YESNO | MB_ICONINFORMATION) == IDYES)
-            ExitProcess(0);
+            MessageBoxW(NULL, L"Eject failed: IDA could not save the database (is IDA in read-only mode?).\n"
+                              L"Nothing was written. Do not kill IDA if you need its unsaved work.",
+                        L"eject_idb", MB_OK | MB_ICONERROR);
 #else
-        // IDA's UI is presumed hung, so no dialogs: print to the IDA console
-        // (may not repaint) and to the terminal IDA was launched from.
-        // (qeprintf = the SDK's stderr printf; CRT fprintf/stderr are poisoned.)
-        msg("eject_idb: IDB ejected to %s\n", new_name->c_str());
-        qeprintf("eject_idb: IDB ejected to %s\n"
-                 "IDA may be hung -- you may now kill it: kill -9 %d\n",
-                 new_name->c_str(), (int)getpid());
+            qeprintf("eject_idb: could not save the database to %s; nothing was written\n", new_name->c_str());
 #endif
+        }
+        else
+        {
+            // Now it is safe to kill IDA.
+#ifdef __NT__
+            if (MessageBoxW(NULL, L"IDB has been ejected. Do you want to forcefully exit IDA?", L"eject_idb", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+                ExitProcess(0);
+#else
+            // IDA's UI is presumed hung, so no dialogs: print to the IDA console
+            // (may not repaint) and to the terminal IDA was launched from.
+            // (qeprintf = the SDK's stderr printf; CRT fprintf/stderr are poisoned.)
+            msg("eject_idb: IDB ejected to %s\n", new_name->c_str());
+            qeprintf("eject_idb: IDB ejected to %s\n"
+                     "IDA may be hung -- you may now kill it: kill -9 %d\n",
+                     new_name->c_str(), (int)getpid());
+#endif
+        }
         disable_ui = false;
     }
 

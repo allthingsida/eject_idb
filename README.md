@@ -48,6 +48,8 @@ Alternatively, download pre-built binaries from the [releases page](https://gith
    - **Linux/macOS**: no dialog (IDA's UI is presumed hung). The plugin prints the ejected
      path and a `kill -9 <pid>` hint to the terminal IDA was launched from — kill IDA
      manually once you see it.
+6. If IDA cannot save (for example it is in read-only mode), the plugin reports that nothing was
+   written and does not offer to exit IDA.
 
 **Important**: The IDB path must match exactly (case-sensitive, full path).
 
